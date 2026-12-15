@@ -31,7 +31,7 @@ Watch: [Gate Agent: Overview/Demo](https://www.youtube.com/watch?v=g2fwaFKT0FQ)
 
 ## Install
 
-Install the latest published release:
+Install the stable version approved in the installer:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/CrazyEggInc/gate-agent/refs/heads/master/install.sh | sh
@@ -189,9 +189,9 @@ See `docs/local-testing.md` for the full local workflow.
 
 ## Release process
 
-1. run GitHub Actions workflow `prepare release` with `dry_run=true`
-2. re-run `prepare release` with `dry_run=false` to bump Cargo metadata and create tag `vX.Y.Z` or `vX.Y.Z-prerelease`
-3. let the dispatched `release` workflow validate, build, checksum, and publish assets
-4. verify latest and pinned install commands against the published release
+1. Merge a PR bumping the version in `Cargo.toml` and `Cargo.lock`.
+2. Run the `release` workflow on `master` with publishing off to check the build, then on to publish.
+3. Verify the immutable release and approve its checksum manifest in an installer PR.
+4. Check default and pinned installs.
 
 See `docs/release.md` for release assets, checksum behavior, retries, and recovery.

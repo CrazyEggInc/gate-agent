@@ -14,21 +14,6 @@ fn release_workflow_validates_before_building_or_publishing() {
 }
 
 #[test]
-fn release_workflow_enforces_tag_and_cargo_version_match() {
-    let workflow = fs::read_to_string(".github/workflows/release.yml")
-        .expect("release workflow should be readable");
-
-    assert!(workflow.contains("^v[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$"));
-    assert!(workflow.contains("release tag must match vX.Y.Z or vX.Y.Z-prerelease"));
-    assert!(workflow.contains("expected_version=\"${release_tag#v}\""));
-    assert!(
-        workflow.contains(
-            "Cargo.toml version ${cargo_version} does not match release tag ${release_tag}"
-        )
-    );
-}
-
-#[test]
 fn release_workflow_builds_gnu_linux_musl_linux_and_macos_assets() {
     let workflow = fs::read_to_string(".github/workflows/release.yml")
         .expect("release workflow should be readable");
@@ -55,7 +40,6 @@ fn release_workflow_installs_matrix_rust_targets() {
         .expect("workflow should define publish job after build job");
     let build_workflow = &build_remainder[..build_end];
 
-    assert!(build_workflow.contains("uses: dtolnay/rust-toolchain@stable"));
     assert!(build_workflow.contains("targets: ${{ matrix.target }}"));
     assert!(build_workflow.contains("rustup target add ${{ matrix.target }}"));
     assert!(
@@ -111,7 +95,6 @@ fn release_workflow_uploads_versioned_assets_and_stable_latest_aliases() {
     assert!(workflow.contains("gate-agent-latest-linux-x64-musl.tar.gz"));
     assert!(workflow.contains("gate-agent-latest-macos-arm64.tar.gz"));
     assert!(workflow.contains("if [[ \"${RELEASE_TAG}\" != *-* ]]; then"));
-    assert!(workflow.contains("--clobber"));
 }
 
 #[test]

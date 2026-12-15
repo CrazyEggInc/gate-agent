@@ -7,11 +7,11 @@
 #
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/CrazyEggInc/gate-agent/refs/heads/master/install.sh | sh
-#   VERSION=v1.2.3 curl -fsSL https://raw.githubusercontent.com/CrazyEggInc/gate-agent/refs/tags/v1.2.3/install.sh | sh
-#   GATE_AGENT_INSTALL_DIR=/usr/local/bin curl -fsSL install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/CrazyEggInc/gate-agent/refs/heads/master/install.sh | VERSION=1.2.3 sh
+#   curl -fsSL https://raw.githubusercontent.com/CrazyEggInc/gate-agent/refs/heads/master/install.sh | GATE_AGENT_INSTALL_DIR=/usr/local/bin sh
 #
 # Environment variables:
-#   VERSION                  Version to install, with or without leading v. Defaults to latest.
+#   VERSION                  Version to install, with or without leading v. Defaults to the approved stable version.
 #   GATE_AGENT_DOWNLOAD_URL  Base GitHub release URL override for testing.
 #   GATE_AGENT_INSTALL_DIR   Install directory. Defaults to ~/.local/bin.
 
@@ -45,7 +45,7 @@ fail() {
 normalize_version() {
   case "$VERSION_INPUT" in
     latest)
-      VERSION="latest"
+      VERSION="0.0.10"
       ;;
     v*)
       VERSION="${VERSION_INPUT#v}"
@@ -150,24 +150,28 @@ create_temp_dir() {
 release_urls() {
   base_url="${GATE_AGENT_DOWNLOAD_URL:-https://github.com/$REPO/releases}"
 
-  if [ "$VERSION" = "latest" ]; then
-    ARCHIVE="gate-agent-latest-$TARGET.tar.gz"
-    CHECKSUMS="gate-agent-latest-sha256sums.txt"
-    DOWNLOAD_URL="$base_url/latest/download"
-    print_status "Version: latest"
-  else
-    ARCHIVE="gate-agent-v$VERSION-$TARGET.tar.gz"
-    CHECKSUMS="gate-agent-v$VERSION-sha256sums.txt"
-    DOWNLOAD_URL="$base_url/download/v$VERSION"
-    print_status "Version: v$VERSION"
-  fi
+  case "$VERSION" in
+    0.0.10) MANIFEST_SHA256=d0597b5ad483fcd0fb9c659f858e3552d28cb4474180e9a28e5beea30ba9962f ;;
+    0.0.9) MANIFEST_SHA256=8cdb08d06f8b5beed00e1ebe64e3a0a3ac5ba8df04777b54a334757e1d9fd1c3 ;;
+    0.0.8) MANIFEST_SHA256=febd56302735e33563f7af098f517e44ff2eacebed6cc10ef1cd5be10ca1a8b9 ;;
+    0.0.7) MANIFEST_SHA256=7bf71373bb17d69056852bdb2195a993a8e830477b5eb638833f681c2b3d1961 ;;
+    0.0.6) MANIFEST_SHA256=94eecab7b152bf7701bacd5e366d57d5aa369e9840feebde454f87924287be50 ;;
+    0.0.5) MANIFEST_SHA256=6ed08602998130c1d421ec8272b2717f457b85f50c5fdf0c432684f8520740ed ;;
+    0.0.4) MANIFEST_SHA256=77b6ec959cd827d6b3d01decf78aa642ddeea0547434739b97559595e2d7f7ee ;;
+    0.0.3) MANIFEST_SHA256=cb47d112fdce1886eb430610f47b69cddd9b4e6cb40b857530b30d53a37fed0f ;;
+    0.0.2) MANIFEST_SHA256=9f73cf55c995fec0b44624e23c3c94ed3d7c8fd0b18a9b34c6a00b9722b7283e ;;
+    0.0.2-beta) MANIFEST_SHA256=5338c5ba41ffcd2b9de62deff0fd3a15ef049c1375bd10fa7b5bd998c135eef1 ;;
+    0.0.1) MANIFEST_SHA256=63df9f2eb0a6929bda6fe36499e435fb0b4f88841d97cd242d1bb1a897b4df6a ;;
+    *) fail "no approved checksum manifest for this version" ;;
+  esac
+  ARCHIVE="gate-agent-v$VERSION-$TARGET.tar.gz"
+  CHECKSUMS="gate-agent-v$VERSION-sha256sums.txt"
+  DOWNLOAD_URL="$base_url/download/v$VERSION"
+  print_status "Version: v$VERSION"
 }
 
 verify_checksum() {
-  archive="$1"
-  checksums="$2"
-  checksum_line="$(awk -v archive="$archive" '$2 == archive { print; found = 1; exit } END { if (!found) exit 1 }' "$checksums")" || fail "checksum not found for $archive"
-
+  checksum_line="$1"
   if command -v shasum >/dev/null 2>&1; then
     printf '%s\n' "$checksum_line" | shasum -a 256 -c -
   elif command -v sha256sum >/dev/null 2>&1; then
@@ -185,13 +189,19 @@ install_cli() {
   print_status "Downloading checksum manifest"
   download_file "$DOWNLOAD_URL/$CHECKSUMS" "$checksums_path"
 
+  (
+    cd "$TEMP_DIR"
+    verify_checksum "$MANIFEST_SHA256  $CHECKSUMS"
+  ) || fail "checksum manifest does not match the approved release"
+
   print_status "Downloading gate-agent"
   download_file "$DOWNLOAD_URL/$ARCHIVE" "$archive_path"
 
   print_status "Verifying checksum"
   (
     cd "$TEMP_DIR"
-    verify_checksum "$ARCHIVE" "$CHECKSUMS"
+    checksum_line="$(awk -v archive="$ARCHIVE" '$2 == archive { print; found = 1; exit } END { if (!found) exit 1 }' "$CHECKSUMS")" || fail "checksum not found for $ARCHIVE"
+    verify_checksum "$checksum_line"
   )
 
   print_status "Extracting archive"

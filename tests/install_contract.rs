@@ -44,6 +44,5 @@ fn installer_uses_safe_positive_musl_detection() {
 fn installer_builds_archive_names_from_selected_target() {
     let installer = fs::read_to_string("install.sh").expect("installer should be readable");
 
-    assert!(installer.contains("ARCHIVE=\"gate-agent-latest-$TARGET.tar.gz\""));
     assert!(installer.contains("ARCHIVE=\"gate-agent-v$VERSION-$TARGET.tar.gz\""));
 }
