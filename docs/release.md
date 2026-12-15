@@ -24,11 +24,14 @@ Each published stable release must also include stable latest aliases:
 - `gate-agent-latest-macos-arm64.tar.gz`
 - `gate-agent-latest-sha256sums.txt`
 
-The stable latest aliases are uploaded to stable releases only. Prereleases are marked as GitHub prereleases, do not update GitHub's latest release pointer, and publish only versioned assets. Stable releases explicitly update GitHub's latest release pointer. Release verification must run the installer from the release tag, for example `curl -fsSL https://raw.githubusercontent.com/CrazyEggInc/gate-agent/refs/tags/vX.Y.Z/install.sh | VERSION=X.Y.Z sh`, so the installer logic and downloaded artifacts come from the same immutable release. The installer uses GitHub's `releases/latest/download` URLs only when `VERSION` is omitted, and versioned `releases/download/vX.Y.Z` or `releases/download/vX.Y.Z-prerelease` URLs when `VERSION` is set.
+Only stable releases include the latest aliases. Prereleases keep the existing stable release as GitHub's latest.
 
 ## Installer contract
 
-The repository root includes `install.sh` for public hosting through GitHub raw content. Release verification and pinned installs should use the tag-scoped script URL: `https://raw.githubusercontent.com/CrazyEggInc/gate-agent/refs/tags/vX.Y.Z/install.sh` or `https://raw.githubusercontent.com/CrazyEggInc/gate-agent/refs/tags/vX.Y.Z-prerelease/install.sh`.
+Use the installer from `master` for both default and pinned installs. It selects a specific version
+and checks its versioned checksum manifest against the SHA-256 recorded in the installer before
+downloading the archive. The default is the last stable version approved in the installer. An
+unlisted version fails closed. Older copies of the installer do not have this guarantee.
 
 The installer must:
 
@@ -69,56 +72,66 @@ Example:
 
 This keeps `sha256sum --check` and `shasum -a 256 -c` compatible without renaming files locally.
 
-## Prepare release workflow
+## Publisher requirements
 
-Maintainers prepare a release through GitHub Actions workflow `prepare release`.
-
-Inputs:
-
-- `version`: semantic version without `v`, for example `1.2.3` or `1.2.3-beta`
-- `ref`: source ref to release, default `master`
-- `dry_run`: when `true`, validate only and do not push the version bump or create a tag
-
-The workflow validates:
-
-1. version matches `X.Y.Z` or `X.Y.Z-prerelease`
-2. tag `vX.Y.Z` or `vX.Y.Z-prerelease` does not already exist
-3. `Cargo.toml` can be bumped with `cargo set-version` and `Cargo.lock` can be refreshed with `cargo metadata`
-4. source passes `cargo fmt --all --check`
-5. source passes `cargo clippy --all-targets --all-features -- -D warnings`
-6. source passes `cargo test --all-targets --all-features`
-
-When `dry_run=false`, the workflow commits the `Cargo.toml` and `Cargo.lock` version bump to the selected branch, creates annotated tag `vX.Y.Z` or `vX.Y.Z-prerelease` at that commit, pushes both, and dispatches the release workflow for the tag. Non-dry runs require `ref` to be a branch that can receive the version bump.
+Keep immutable releases enabled. The `gate-agent-release` environment accepts only the `master`
+branch. Store the dedicated release App ID as the environment variable `RELEASE_APP_ID` and its
+private key as the environment secret `RELEASE_APP_PRIVATE_KEY`. Install the App only on this
+repository with Contents write. The App alone can create tags through the release publisher
+ruleset. No actor may update or delete tags. Keep the default branch PR rule unchanged.
 
 ## Release workflow
 
-The release workflow runs on pushed tags matching `v*.*.*` and through manual dispatch. The prepare release workflow uses manual dispatch after it pushes a tag, because GitHub does not start push-triggered workflows from tags pushed with the workflow `GITHUB_TOKEN`.
-
-For a real tag release, the workflow:
-
-1. checks out the tagged commit
-2. verifies tag format and `Cargo.toml` version
-3. runs formatting, clippy, and tests
-4. builds optimized Linux x64 glibc, Linux x64 musl, and macOS ARM64 binaries
-5. creates versioned archives and stable latest alias archives
-6. creates versioned and latest checksum manifests
-7. creates or reuses the GitHub release for the tag, marking tags with a prerelease suffix as GitHub prereleases without updating the latest release pointer
-8. uploads versioned artifacts for all releases and stable latest alias artifacts for stable releases only, using `--clobber` so retries replace partial uploads
+1. Open a PR changing the package version in `Cargo.toml` and `Cargo.lock`. Use a new version such
+   as `1.2.3` or `1.2.3-beta`. Merge it into `master` after CI passes.
+2. Run `gh workflow run release.yml --ref master -f publish=false` for a dry run. Verify the three
+   platform archives. A dry run never creates a tag or release.
+3. Run `gh workflow run release.yml --ref master -f publish=true`. Each run checks out the exact
+   master commit from its dispatch event. Confirm the commit on the run before publishing.
+   Validation, packaging and checksum generation must pass before publication. A pre-existing
+   tag stops the run. The publisher creates the version tag at the selected commit and supplies
+   all assets to GitHub CLI in one create operation. GitHub makes the release immutable at publication.
+4. Use the successful master run for that exact tag and commit. Take the SHA-256 of the versioned
+   checksum manifest from its publish job summary. The job computes it before creating the tag.
+   Verify the immutable release, its App author and tag commit, then check the downloaded manifest
+   against that value before checking the three archives. Stop on any discrepancy or missing evidence.
+5. In a follow-up PR, link the run and add its manifest SHA-256 to `release_urls` in `install.sh`.
+   For a new stable default, also change the `latest` case in `normalize_version`. Leave the default
+   alone for a prerelease. Test the installer from that PR with `VERSION=vX.Y.Z` and a temporary
+   install directory. Verify the default after a stable update, then merge the installer PR.
 
 ## Failure and recovery
 
-Validation, build, and packaging failures happen before publish and are safe to fix in repository code before creating a new tag.
-
-Publish failures may leave a release record or partial assets. Re-run the failed workflow for the same tag first. Because uploads use `--clobber`, retry is safe for transient GitHub or network failures. If incorrect artifacts were already consumed, create a corrective version tag rather than rewriting public history.
+Retry a failed validation or build before a tag exists. If a tag or draft already exists, inspect it
+and use a new version for a fresh attempt. Never replace a published tag, binary or manifest.
+For a bad release, revert the installer default to a known good version and remove the bad version's
+manifest entry in a PR. Publish the correction as a new version.
 
 ## Manual verification
 
-After a release publishes:
+```sh
+set -eu
+TAG=vX.Y.Z
+REPO=CrazyEggInc/gate-agent
+: "${APP_SLUG:?Use the configured release App slug}"
+: "${RUN_SHA:?Use the successful master run commit}"
+: "${MANIFEST_SHA256:?Copy the manifest SHA-256 from the successful run summary}"
+gh release verify "$TAG" --repo "$REPO"
+test "$(gh api "repos/$REPO/releases/tags/$TAG" --jq .author.login)" = "$APP_SLUG[bot]"
+test "$(gh api "repos/$REPO/git/ref/tags/$TAG" --jq .object.sha)" = "$RUN_SHA"
+verify="$(mktemp -d)"
+gh release download "$TAG" --repo "$REPO" --pattern "gate-agent-$TAG-*" --dir "$verify"
+(
+  cd "$verify"
+  printf '%s  %s\n' "$MANIFEST_SHA256" "gate-agent-$TAG-sha256sums.txt" | sha256sum --check -
+  sha256sum --check "gate-agent-$TAG-sha256sums.txt"
+)
+```
+
+From the installer PR after adding the verified pin, run
 
 ```sh
-TAG=vX.Y.Z
-gh release view vX.Y.Z --json tagName,targetCommitish,assets
-curl -fsSL "https://raw.githubusercontent.com/CrazyEggInc/gate-agent/refs/tags/${TAG}/install.sh" | VERSION="$TAG" GATE_AGENT_INSTALL_DIR="$(pwd)/verify-bin" sh
+VERSION="$TAG" GATE_AGENT_INSTALL_DIR="$(pwd)/verify-bin" sh install.sh
 ./verify-bin/gate-agent version
 ```
 
@@ -137,9 +150,9 @@ docker run --rm --user "$(id -u):$(id -g)" -p 127.0.0.1:8787:8787 -v "$PWD/.secr
 ```
 
 The `examples/docker` image remains a released-binary deployment template with AWS CLI and shell
-tools for custom configuration setup. Build from that directory with `--build-arg VERSION=X.Y.Z`;
-the installer and archive both come from that release tag. Its default is 0.0.8, so it will not
-contain later source dependency fixes until a new release is published and selected explicitly.
+tools for custom configuration setup. It fetches the installer from `master`. The default binary
+version is 0.0.8. Build from that directory with `--build-arg VERSION=X.Y.Z` to select another
+approved release after its installer PR has merged. Use `--no-cache` to refresh a cached installer.
 
 Direct Cargo dependencies use exact version requirements; keep Cargo.toml and Cargo.lock synchronized.
 The minimum supported Rust version is 1.88 because the patched `time` dependency requires it;
