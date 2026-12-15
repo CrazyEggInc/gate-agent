@@ -123,8 +123,15 @@ verify="$(mktemp -d)"
 gh release download "$TAG" --repo "$REPO" --pattern "gate-agent-$TAG-*" --dir "$verify"
 (
   cd "$verify"
-  printf '%s  %s\n' "$MANIFEST_SHA256" "gate-agent-$TAG-sha256sums.txt" | sha256sum --check -
-  sha256sum --check "gate-agent-$TAG-sha256sums.txt"
+  check_sha256() {
+    if command -v shasum >/dev/null 2>&1; then
+      shasum -a 256 -c "$1"
+    else
+      sha256sum --check "$1"
+    fi
+  }
+  printf '%s  %s\n' "$MANIFEST_SHA256" "gate-agent-$TAG-sha256sums.txt" | check_sha256 -
+  check_sha256 "gate-agent-$TAG-sha256sums.txt"
 )
 ```
 
